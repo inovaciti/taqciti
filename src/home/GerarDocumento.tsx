@@ -37,7 +37,11 @@ import { protegerEdicao } from '@/shared/services/navigation';
 import type { MeetingRecord } from '@/shared/types/domain';
 import { Icon } from '@/shared/ui/Icon';
 import { MarcaDoTaq } from '@/shared/ui/MarcaDoTaq';
-import { guardarDocumento, type DocumentoGuardado } from '@/features/documents/store';
+import {
+  guardarDocumento,
+  type DocumentoGuardado,
+  type GeracaoGuardada,
+} from '@/features/documents/store';
 import {
   DOCUMENT_TYPE_LABELS,
   entregarDocumento,
@@ -51,6 +55,7 @@ import {
   baixarComoTexto,
 } from '@/document/baixarDocumento';
 import { nomeDoArquivo, oauthConfigurado } from '@/document/googleDocs';
+import { refazerPdf } from '@/document/pdfDoDocumento';
 import { transcriptToText } from '@/features/history/export';
 import { prepararFonte } from '@/features/transcription/prepararFonte';
 import { gerarPersonalizado } from '@/features/documents/personalizado/cliente';
@@ -94,6 +99,8 @@ interface Pendente {
   conteudo: string;
   html: string;
   pdf?: string;
+  /** Guardado com o documento para o PDF poder ser refeito depois (`refazerPdf`). */
+  geracao?: GeracaoGuardada;
 }
 
 /** O documento personalizado já gerado pelo servidor. O PDF vem em base64. */
@@ -195,6 +202,7 @@ export function GerarDocumento({ registro, onAbrirDocumento, onPedirLivre }: Pro
         meetingId: registro.id,
         tipo: DOCUMENT_TYPE_LABELS[pendente.tipo],
         html: pendente.html,
+        ...(pendente.geracao ? { geracao: pendente.geracao } : {}),
         origem: 'gerado',
       });
       setAberto(false);
@@ -230,8 +238,8 @@ export function GerarDocumento({ registro, onAbrirDocumento, onPedirLivre }: Pro
     const controle = novoControle();
     // Da transcrição revisada e com nomes (`prepararFonte`), e não da legenda crua.
     void prepararFonte(registro)
-      .then((fonte) => requestGeneration(fonte, tipo, controle))
-      .then(async (geracao) => {
+      .then(async (fonte) => ({ fonte, geracao: await requestGeneration(fonte, tipo, controle) }))
+      .then(async ({ fonte, geracao }) => {
       if (geracao.status === 'canceled') {
         setEstado({ fase: 'parado' });
         return;
@@ -246,6 +254,12 @@ export function GerarDocumento({ registro, onAbrirDocumento, onPedirLivre }: Pro
         conteudo: geracao.content,
         html: geracao.html,
         pdf: geracao.pdf,
+        geracao: {
+          documentType: tipo,
+          documentData: geracao.documentData,
+          gaps: geracao.gaps,
+          ...(fonte.title ? { tituloDaReuniao: fonte.title } : {}),
+        },
       });
       if (!documento || geracao.questions.length === 0) return;
       try {
@@ -320,9 +334,14 @@ export function GerarDocumento({ registro, onAbrirDocumento, onPedirLivre }: Pro
   const baixarPersonalizado = (r: Personalizado) =>
     baixarComoPdf(r.pdf, nomeDoArquivo('Documento', r.titulo, registro.title, new Date()));
 
-  const baixar = (pendente: Pendente) => {
+  const baixar = async (pendente: Pendente) => {
     const nome = nomeDoDocumento(registro, pendente.tipo, undefined);
-    if (pendente.pdf) baixarComoPdf(pendente.pdf, nome);
+    // A geração pode ter vindo sem PDF (falha do lado do servidor naquela
+    // vez): antes de cair para o HTML, uma tentativa de refazê-lo.
+    const pdf =
+      pendente.pdf ??
+      (pendente.geracao ? await refazerPdf(pendente.geracao).then((r) => (r.status === 'ok' ? r.pdf : undefined)) : undefined);
+    if (pdf) baixarComoPdf(pdf, nome);
     else if (pendente.html) baixarComoHtml(pendente.html, nome);
     else
       baixarComoTexto(
@@ -499,7 +518,7 @@ export function GerarDocumento({ registro, onAbrirDocumento, onPedirLivre }: Pro
             <button
               type="button"
               className="tq-acao"
-              onClick={() => baixar(estado.pendente)}
+              onClick={() => void baixar(estado.pendente)}
             >
               <Icon name="arrowDown" size={13} />
               Baixar
@@ -608,7 +627,7 @@ export function GerarDocumento({ registro, onAbrirDocumento, onPedirLivre }: Pro
             <button
               type="button"
               className="tq-acao"
-              onClick={() => baixar(estado.pendente)}
+              onClick={() => void baixar(estado.pendente)}
             >
               <Icon name="arrowDown" size={13} />
               Baixar

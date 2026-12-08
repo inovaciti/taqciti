@@ -64,7 +64,7 @@ export default defineManifest({
   name: 'TaqCiti',
   description:
     'Transcrição automática de reuniões do Google Meet — captura invisível, histórico local e geração de ata a partir do que foi dito.',
-  version: '3.0.0',
+  version: '3.0.1',
   minimum_chrome_version: '116',
 
   /*

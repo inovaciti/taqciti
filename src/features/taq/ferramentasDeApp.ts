@@ -34,7 +34,8 @@ import { z } from 'zod/v4';
 import type { MeetingRecord } from '@/shared/types/domain';
 import type { DocumentoGuardado } from '@/features/documents/store';
 import { downloadTranscript } from '@/features/history/export';
-import { baixarComoHtml, baixarComoTexto } from '@/document/baixarDocumento';
+import { baixarComoHtml, baixarComoPdf, baixarComoTexto } from '@/document/baixarDocumento';
+import { refazerPdf } from '@/document/pdfDoDocumento';
 import {
   MAX_FONTES_DO_CONTEXTO,
   adicionarFonteAoContexto,
@@ -720,14 +721,17 @@ const baixarDocumentoSchema = z.object({
   formato: z
     .enum(['md', 'html', 'pdf'])
     .default('md')
-    .describe('md = a versão salva (editada). html = a versão como foi gerada. pdf: só pela tela.'),
+    .describe(
+      'md = a versão salva (editada). html e pdf = a versão como foi gerada (pdf só de ata, resumo e demais tipos do catálogo).',
+    ),
 });
 
 export const downloadDocument: DefinicaoDeFerramenta<z.infer<typeof baixarDocumentoSchema>> = {
   nome: 'download_document',
   descricao:
     'Baixa um documento como arquivo: .md é a versão SALVA (com as edições); .html é a versão como ' +
-    'foi gerada (sem as edições). PDF não sai por aqui: só pelo “Baixar” logo depois de gerar.',
+    'foi gerada (sem as edições); .pdf também é a versão gerada, refeita pelo servidor, e só existe ' +
+    'para documento gerado do catálogo (ata, resumo…) depois de 08/12/2026.',
   schemaDeEntrada: baixarDocumentoSchema,
   efeito: 'interface',
   requisitos: ['documentos'],
@@ -738,11 +742,29 @@ export const downloadDocument: DefinicaoDeFerramenta<z.infer<typeof baixarDocume
     const { registro: d, outras } = await resolverDocumento(args.documento, ctx);
     exigirDocumento(ctx.tarefa.escopo, d);
     if (args.formato === 'pdf') {
-      throw new ErroDeFerramenta(
-        'formato_indisponivel',
-        'PDF só sai pelo botão “Baixar” do resultado, logo depois de gerar o documento pela tela da ' +
-          'reunião. Posso baixar o .md (versão salva) agora.',
-      );
+      // Documento guardado antes de a estrutura da geração ir junto (ou que não
+      // saiu do catálogo) não tem de onde refazer o PDF.
+      if (!d.geracao) {
+        throw new ErroDeFerramenta(
+          'formato_indisponivel',
+          'Este documento não tem PDF: só os gerados pela tela da reunião (ata, resumo…) a partir ' +
+            'desta versão. Posso baixar o .md (versão salva) agora.',
+        );
+      }
+      const r = await refazerPdf(d.geracao);
+      if (r.status !== 'ok') {
+        ctx.registrarOperacao({ acao: 'baixar', tipo: 'documento', id: d.id, titulo: d.title, ok: false });
+        throw new ErroDeFerramenta('operacao_falhou', `O PDF não saiu: ${r.message}`);
+      }
+      baixarComoPdf(r.pdf, d.title);
+      ctx.registrarOperacao({ acao: 'baixar', tipo: 'documento', id: d.id, titulo: d.title, ok: true });
+      return {
+        baixado: true,
+        documento: { id: d.id, titulo: d.title },
+        formato: 'pdf',
+        versao: 'como foi gerada, sem as edições',
+        ...alternativas(outras),
+      };
     }
     if (args.formato === 'html' && !d.html) {
       throw new ErroDeFerramenta(

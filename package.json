@@ -1,6 +1,6 @@
 {
   "name": "taqciti",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "TaqCiti — extensão Chrome/Edge de transcrição automática do Google Meet, com histórico local e geração de ata.",
   "private": true,
   "type": "module",

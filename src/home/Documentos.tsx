@@ -12,7 +12,9 @@
  * A coleção de verdade (ver `features/documents/store.ts`): abrir, editar,
  * renomear, salvar, baixar e chegar na reunião de origem. Nenhuma dessas
  * ações fala com o servidor de geração — abrir um documento guardado não pode
- * depender de a IA estar no ar.
+ * depender de a IA estar no ar. A única exceção é "Baixar PDF" de um documento
+ * do catálogo: o PDF é refeito pelo servidor, sem modelo (ver
+ * `document/pdfDoDocumento.ts`).
  *
  * ── Apagar, nos dois lugares ─────────────────────────────────────────────
  *
@@ -41,7 +43,8 @@ import {
   type DocumentoGuardado,
   type EstadoDaGravacaoDoDocumento,
 } from '@/features/documents/store';
-import { baixarComoTexto } from '@/document/baixarDocumento';
+import { baixarComoPdf, baixarComoTexto } from '@/document/baixarDocumento';
+import { refazerPdf } from '@/document/pdfDoDocumento';
 import { Icon } from '@/shared/ui/Icon';
 import { formatDate, formatTime } from '@/shared/ui/format';
 import { SinalTaqciti } from '@/shared/ui/SinalTaqciti';
@@ -274,6 +277,7 @@ function EditorDeDocumento({
   useFecharAoSair(menuAberto, useCallback(() => setMenuAberto(false), []), menuRef, menuBotaoRef);
   const [confirmando, setConfirmando] = useState(false);
   const [erroAcao, setErroAcao] = useState('');
+  const [montandoPdf, setMontandoPdf] = useState(false);
 
   const gravador = useRef(criarGravadorDeDocumento(setEstado));
   useEffect(
@@ -346,6 +350,26 @@ function EditorDeDocumento({
       );
     } catch {
       setErroAcao('Não foi possível ler o documento salvo.');
+    }
+  };
+
+  /*
+   * O PDF da geração, refeito pelo servidor a partir da estrutura guardada
+   * (ver `document/pdfDoDocumento.ts`). Exceção à regra "nada aqui fala com o
+   * servidor": a extensão não desenha PDF, e guardar o arquivo pesaria ~1 MB
+   * por documento. Abrir e editar continuam sem depender dele.
+   */
+  const baixarPdf = async () => {
+    const geracao = documento.geracao;
+    if (!geracao || montandoPdf) return;
+    setErroAcao('');
+    setMontandoPdf(true);
+    try {
+      const r = await refazerPdf(geracao);
+      if (r.status === 'ok') baixarComoPdf(r.pdf, documento.title);
+      else setErroAcao(r.message);
+    } finally {
+      setMontandoPdf(false);
     }
   };
 
@@ -460,6 +484,18 @@ function EditorDeDocumento({
           <Icon name="arrowDown" size={14} />
           Baixar .{documento.formato === 'texto' ? 'txt' : 'md'}
         </button>
+        {documento.geracao && (
+          <button
+            type="button"
+            className="tq-acao"
+            title="O PDF como foi gerado — as edições do texto não entram nele"
+            disabled={montandoPdf}
+            onClick={() => void baixarPdf()}
+          >
+            <Icon name="arrowDown" size={14} />
+            {montandoPdf ? 'Montando o PDF…' : 'Baixar PDF'}
+          </button>
+        )}
         <div className="tq-menu-secundario" ref={menuRef}>
           <button
             type="button"

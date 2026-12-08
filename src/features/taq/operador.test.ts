@@ -21,11 +21,16 @@ import type { AcoesDaInterface } from './tipos';
 
 const baixarTexto = vi.fn();
 const baixarHtml = vi.fn();
+const baixarPdf = vi.fn();
 vi.mock('@/document/baixarDocumento', () => ({
   baixarComoTexto: (...a: unknown[]) => baixarTexto(...a),
   baixarComoHtml: (...a: unknown[]) => baixarHtml(...a),
-  baixarComoPdf: vi.fn(),
+  baixarComoPdf: (...a: unknown[]) => baixarPdf(...a),
   sanitizarNomeDeArquivo: (n: string) => n,
+}));
+const refazerPdf = vi.fn();
+vi.mock('@/document/pdfDoDocumento', () => ({
+  refazerPdf: (...a: unknown[]) => refazerPdf(...a),
 }));
 
 function reuniao(
@@ -85,6 +90,8 @@ let acoes: AcoesDaInterface;
 beforeEach(() => {
   baixarTexto.mockClear();
   baixarHtml.mockClear();
+  baixarPdf.mockClear();
+  refazerPdf.mockReset();
   installChromeStorageMock({
     local: {
       [STORAGE_KEYS.history]: [SPRINT, AO_VIVO],
@@ -249,14 +256,47 @@ describe('download_document', () => {
     expect(baixarHtml).toHaveBeenCalledWith('<h1>Ata</h1>', '[TESTE] Ata da Sprint');
   });
 
-  it('PDF não sai por aqui: recusa e nada é baixado', async () => {
+  it('PDF de documento sem a estrutura da geração: recusa e nada é baixado', async () => {
     const { resultado, r } = await operar('Baixe o documento Ata da Sprint em pdf', 'download_document', {
       documento: 'd-ata',
       formato: 'pdf',
     });
     expect(resultado).toMatchObject({ erro: { codigo: 'formato_indisponivel' } });
+    expect(refazerPdf).not.toHaveBeenCalled();
     expect(baixarTexto).not.toHaveBeenCalled();
     expect((r.operacoes ?? []).filter((o) => o.ok)).toEqual([]);
+  });
+
+  /*
+   * O bug de 08/12/2026: o servidor sempre mandou o PDF da ata, mas a extensão
+   * só o tinha no cartão logo depois de gerar — pedido ao Taq, ele recusava.
+   * Com a estrutura da geração guardada, o PDF é refeito pelo servidor.
+   */
+  it('PDF de documento gerado do catálogo: refeito a partir da estrutura guardada', async () => {
+    const geracao = { documentType: 'ata', documentData: { metadata: {} }, gaps: [], tituloDaReuniao: 'Sprint' };
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.documents]: [
+        {
+          id: 'd-ata',
+          title: '[TESTE] Ata da Sprint',
+          content: '# Ata',
+          formato: 'markdown',
+          createdAt: 1,
+          updatedAt: 5,
+          origem: 'gerado',
+          html: '<h1>Ata</h1>',
+          geracao,
+        },
+      ],
+    });
+    refazerPdf.mockResolvedValue({ status: 'ok', pdf: 'JVBERi0=' });
+    const { resultado } = await operar('Baixe o documento Ata da Sprint em pdf', 'download_document', {
+      documento: 'd-ata',
+      formato: 'pdf',
+    });
+    expect(resultado).toMatchObject({ baixado: true, formato: 'pdf', versao: expect.stringMatching(/sem as edições/) });
+    expect(refazerPdf).toHaveBeenCalledWith(geracao);
+    expect(baixarPdf).toHaveBeenCalledWith('JVBERi0=', '[TESTE] Ata da Sprint');
   });
 
   it('html pedido num documento sem html: recusa', async () => {

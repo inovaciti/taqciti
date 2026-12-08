@@ -42,6 +42,16 @@ import { apagarHistorico } from './personalizado/versoes';
  */
 export type FormatoDoDocumento = 'markdown' | 'texto';
 
+/** O que basta para o servidor redesenhar o documento gerado, sem modelo. */
+export interface GeracaoGuardada {
+  /** O id do tipo no servidor (`ata`, `resumo`…), não o rótulo. */
+  documentType: string;
+  documentData: unknown;
+  gaps: unknown[];
+  /** Vai para o subtítulo da capa, como na geração. */
+  tituloDaReuniao?: string;
+}
+
 export interface DocumentoGuardado {
   /** Estável: sobrevive a renomear, editar e reabrir o navegador. */
   id: string;
@@ -70,6 +80,18 @@ export interface DocumentoGuardado {
    * atualiza — e o download do editor leva o que foi editado, não este.
    */
   html?: string;
+  /**
+   * A estrutura que a geração devolveu, quando o documento saiu do catálogo
+   * (ata, resumo…). É daqui que o PDF é refeito a pedido (`refazerPdf`).
+   *
+   * O PDF em si NÃO é guardado: são ~1 MB em base64 por documento, que iriam
+   * também para a cópia de segurança do servidor. Até 08/12/2026 ele só existia
+   * no cartão que aparece logo depois de gerar; saindo dali, a seção Documentos
+   * e o Taq só tinham .md — "a ata não sai em PDF". Refazer pela
+   * `/api/answers` não chama modelo nem gasta cota. Como o HTML, reflete a
+   * geração, não as edições do texto.
+   */
+  geracao?: GeracaoGuardada;
   /**
    * De onde veio. `demo` é semeado pelos dados de teste e some com eles.
    * Não há `importado`: documento sem conteúdo não vira registro.
@@ -155,6 +177,7 @@ export interface NovoDocumento {
   conversationId?: string;
   tipo?: string;
   html?: string;
+  geracao?: GeracaoGuardada;
   origem?: DocumentoGuardado['origem'];
 }
 
@@ -180,6 +203,7 @@ export async function guardarDocumento(novo: NovoDocumento): Promise<DocumentoGu
     ...(novo.conversationId ? { conversationId: novo.conversationId } : {}),
     ...(novo.tipo ? { tipo: novo.tipo } : {}),
     ...(novo.html ? { html: novo.html } : {}),
+    ...(novo.geracao ? { geracao: novo.geracao } : {}),
   };
 
   await comTravaLocal(STORAGE_KEYS.documents, async () => {
