@@ -842,6 +842,18 @@ export class GoogleMeetProvider implements MeetingProvider {
    * na aba da reunião sem capturar nada a mais.
    */
   private scheduleScan(): void {
+    /*
+     * Aba atrás (o `document.hidden` deste mundo isolado é o verdadeiro; o
+     * "visível" de `visibilidade.main.ts` só vale para a página): o Chrome
+     * segura os timers dela, e depois de alguns minutos um `setTimeout` pode
+     * levar até um minuto para rodar. Nesse tempo o Meet já tirou a fala da
+     * tela — era trecho perdido. O callback do MutationObserver não sofre esse
+     * freio, então lê ali mesmo. Relato de 18/12/2026.
+     */
+    if (document.hidden) {
+      this.scanCaptions();
+      return;
+    }
     if (this.scanScheduled) return;
     this.scanScheduled = true;
 

@@ -89,6 +89,50 @@ describe('mergeVisible — a janela rolante corta o começo (o bug que apagava f
   });
 });
 
+/*
+ * Relato de 18/12/2026: transcrição com frases repetidas em parágrafos picados
+ * e trechos faltando. O encaixe exigia que o fim do que temos fosse EXATAMENTE
+ * o começo do visível; uma palavra corrigida no fim, ou o visível começando um
+ * pouco antes do fim, virava "fala nova" — duplicando e perdendo o meio.
+ */
+describe('mergeVisible — encaixe tolerante (frase repetida e trecho perdido)', () => {
+  it('a janela rolou E o reconhecedor corrigiu a última palavra', () => {
+    const committed = 'bom dia pessoal vamos falar sobre a proposta comercal';
+    const visible = 'vamos falar sobre a proposta comercial de hoje';
+    expect(mergeVisible(committed, visible)).toEqual({
+      text: 'bom dia pessoal vamos falar sobre a proposta comercial de hoje',
+      startNewSegment: false,
+    });
+  });
+
+  it('o visível começa antes do fim e está todo dentro do que já temos', () => {
+    const committed = 'bom dia pessoal vamos falar sobre a proposta comercial';
+    expect(mergeVisible(committed, 'falar sobre a proposta')).toEqual({
+      text: committed,
+      startNewSegment: false,
+    });
+  });
+
+  it('três palavras comuns no começo de uma fala longa não cortam a transcrição', () => {
+    const longa = `vamos falar sobre ${'palavra '.repeat(80)}fim`;
+    expect(mergeVisible(longa, 'vamos falar sobre outra coisa').startNewSegment).toBe(true);
+  });
+});
+
+describe('mergeVisible — fala mais longa que o teto', () => {
+  it('não corta o resto da fala: a continuação vira segmento novo, sem repetir', () => {
+    const committed = `${'palavra '.repeat(495)}fim da primeira parte`.trim();
+    const visible = 'fim da primeira parte e a continuação da fala';
+    const resultado = mergeVisible(committed, visible);
+    expect(resultado).toEqual({ text: 'e a continuação da fala', startNewSegment: true });
+
+    // O visível seguinte ainda mostra o fim do segmento anterior.
+    expect(
+      mergeVisible(resultado.text, 'primeira parte e a continuação da fala segue aqui').text,
+    ).toBe('e a continuação da fala segue aqui');
+  });
+});
+
 describe('mergeVisible — o nó é reaproveitado para outra fala', () => {
   it('pede segmento novo quando não há nada em comum', () => {
     expect(
